@@ -57,10 +57,7 @@ public final class UpgradeLogic {
 
 		if (win) {
 			ItemStack out = new ItemStack(target, tn);
-			inv.add(out);
-			if (!out.isEmpty()) {
-				player.drop(out, false);
-			}
+			inv.placeItemBackInInventory(out);
 			player.sendSystemMessage(Component.literal("Победа! Шанс был "
 					+ String.format(java.util.Locale.ROOT, "%.1f", chance * 100) + "%"));
 		} else {
