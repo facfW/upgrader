@@ -57,7 +57,11 @@ public final class UpgradeLogic {
 
 		if (win) {
 			ItemStack out = new ItemStack(target, tn);
-			inv.placeItemBackInInventory(out);
+			inv.add(out);
+			if (!out.isEmpty()) {
+				player.level().addFreshEntity(new net.minecraft.world.entity.item.ItemEntity(
+					player.level(), player.getX(), player.getY(), player.getZ(), out));
+			}
 			player.sendSystemMessage(Component.literal("Победа! Шанс был "
 					+ String.format(java.util.Locale.ROOT, "%.1f", chance * 100) + "%"));
 		} else {
