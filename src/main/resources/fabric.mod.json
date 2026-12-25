@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "upgrader",
+  "version": "${version}",
+  "name": "Upgrader",
+  "description": "Рулетка улучшения: ставишь предмет, выбираешь желаемый — шанс зависит от ценности предметов.",
+  "authors": ["You"],
+  "license": "MIT",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.upgrader.UpgraderMod"],
+    "client": ["dev.upgrader.client.UpgraderClient"]
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}
