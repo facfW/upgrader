@@ -21,36 +21,73 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * Экран рулетки. Почти всё нарисовано вручную (кнопки, сетка, кольцо шанса),
- * чтобы меньше зависеть от API виджетов. Из настоящих виджетов — только строка поиска.
+ * Экран рулетки в стиле референса: тёмная панель с зелёными уголками, кольцо шанса,
+ * слоты слева и справа, кнопки x2/x4/x8 и 30%/50%/70%, поиск с прокруткой.
+ *
+ * Всё рисуется в локальных координатах окна (0..W, 0..H), окно масштабируется под экран.
+ * Управление: ЛКМ — выбрать/перетащить предмет, ПКМ — закрыть (в поиске — назад).
  */
 public class UpgraderScreen extends Screen {
 	static UpgraderScreen current;
 
 	// ---------- цвета (ARGB) ----------
-	private static final int C_BG = 0xF0101A17;
-	private static final int C_BORDER = 0xFF2F7F5C;
-	private static final int C_SLOT = 0xFF16221E;
-	private static final int C_SLOT_BORDER = 0xFF2B4A3F;
-	private static final int C_HOVER = 0x60FFFFFF;
-	private static final int C_GREEN = 0xFF3DDC84;
-	private static final int C_RING_OFF = 0xFF2A3430;
+	private static final int C_BG = 0xF00B1210;
+	private static final int C_EDGE = 0xFF1B2A25;
+	private static final int C_CORNER = 0xFF8FD84C;
+	private static final int C_FRAME_BG = 0xFF0F1815;
+	private static final int C_FRAME_EDGE = 0xFF1E2E28;
+	private static final int C_BOX_EDGE = 0xFF33453F;
+	private static final int C_ORN = 0xFF182621;
+	private static final int C_SLOT = 0xFF111B17;
+	private static final int C_SLOT_EDGE = 0xFF1F2F29;
+	private static final int C_GREEN = 0xFF6FE07A;
+	private static final int C_SELECT = 0xFF7FE05A;
+	private static final int C_HOVER = 0x50FFFFFF;
 	private static final int C_TEXT = 0xFFE6F2EC;
 	private static final int C_DIM = 0xFF8BA89B;
-	private static final int C_BTN = 0xFF1F3A31;
-	private static final int C_BTN_HOVER = 0xFF2B5446;
-	private static final int C_BTN_OFF = 0xFF18211E;
 	private static final int C_LOSE = 0xFFE5534B;
+	private static final int C_TRACK = 0xFF18211E;
+	private static final int C_DISC = 0xFF0A100E;
+	private static final int C_ARC_A = 0xFFC9D43A;
+	private static final int C_ARC_B = 0xFF4FD66F;
+	private static final int C_BTN = 0xFF121B18;
+	private static final int C_BTN_HOV = 0xFF1B2823;
+	private static final int C_BTN_EDGE = 0xFF2A3833;
+	private static final int C_BTN_OFF_TXT = 0xFF55655E;
+	private static final int C_PRI = 0xFF8C9A23;
+	private static final int C_PRI_HOV = 0xFFA0AF2A;
+	private static final int C_PRI_OFF = 0xFF3B4116;
+	private static final int C_PRI_EDGE = 0xFFB4C434;
 
-	// ---------- геометрия ----------
-	private static final int W = 330;
-	private static final int H = 290;
-	private static final int COLS = 14;
-	private static final int ROWS = 8;
-	private static final int PAGE = COLS * ROWS;
+	// ---------- геометрия окна (локальные координаты) ----------
+	private static final int W = 250;
+	private static final int H = 226;
 
-	private int px;
-	private int py;
+	private static final int F_W = 66;
+	private static final int F_H = 76;
+	private static final int F_Y = 20;
+	private static final int LF_X = 10;
+	private static final int RF_X = W - 10 - F_W;
+	private static final int BOX = 24;
+
+	private static final int CX = W / 2;
+	private static final int CY = 57;
+
+	private static final int INV_X = (W - 9 * 18) / 2;
+	private static final int INV_Y = 140;
+
+	// поиск
+	private static final int COLS = 11;
+	private static final int ROWS = 7;
+	private static final int GRID_X = 16;
+	private static final int GRID_Y = 52;
+	private static final int SB_X = GRID_X + COLS * 18 + 5;
+	private static final int SB_W = 10;
+
+	// масштаб и положение окна на экране (считаются в init)
+	private double s = 1.0;
+	private double ox;
+	private double oy;
 
 	// ---------- состояние ----------
 	private boolean searchMode = false;
@@ -67,9 +104,12 @@ public class UpgraderScreen extends Screen {
 	private EditBox searchBox;
 	private final List<Entry> all = buildEntries();
 	private List<Entry> filtered = new ArrayList<>();
-	private int page = 0;
+	private int scrollRow = 0;
 
 	private final List<Btn> buttons = new ArrayList<>();
+
+	// перетаскивание
+	private int dragSlot = -1;
 
 	// ---------- анимация ----------
 	private static final int PH_IDLE = 0;
@@ -92,13 +132,18 @@ public class UpgraderScreen extends Screen {
 		final String label;
 		final Runnable action;
 		final BooleanSupplier enabled;
+		final boolean primary;
+		final int textColor;
 
-		Btn(int x, int y, int w, int h, String label, BooleanSupplier enabled, Runnable action) {
+		Btn(int x, int y, int w, int h, String label, boolean primary, int textColor,
+				BooleanSupplier enabled, Runnable action) {
 			this.x = x;
 			this.y = y;
 			this.w = w;
 			this.h = h;
 			this.label = label;
+			this.primary = primary;
+			this.textColor = textColor;
 			this.enabled = enabled;
 			this.action = action;
 		}
@@ -109,7 +154,7 @@ public class UpgraderScreen extends Screen {
 	}
 
 	public UpgraderScreen() {
-		super(Component.literal("Апгрейдер"));
+		super(Component.literal("Item Upgrader"));
 		refilter();
 	}
 
@@ -117,20 +162,30 @@ public class UpgraderScreen extends Screen {
 	// Построение интерфейса
 	// =====================================================================
 
+	private int holeH() {
+		return (int) Math.ceil(16.0 / s);
+	}
+
 	@Override
 	protected void init() {
 		current = this;
-		px = (this.width - W) / 2;
-		py = (this.height - H) / 2;
+
+		// окно занимает не больше ~70% высоты экрана
+		s = Math.min(1.0, Math.min(0.70 * this.height / H, 0.95 * this.width / W));
+		s = Math.max(0.75, s);
+		ox = (this.width - W * s) / 2.0;
+		oy = (this.height - H * s) / 2.0;
 
 		if (searchMode) {
-			searchBox = new EditBox(this.font, px + 17, py + 25, W - 34, 16, Component.literal("Поиск"));
+			int sx = (int) Math.round(ox + 32 * s);
+			int sy = (int) Math.round(oy + 22 * s);
+			int sw = (int) Math.round((W - 10 - 18 - 32) * s);
+			searchBox = new EditBox(this.font, sx, sy, sw, 16, Component.literal("Поиск"));
 			searchBox.setMaxLength(40);
 			searchBox.setValue(searchText);
-			searchBox.setHint(Component.literal("Поиск предмета (по-русски или по-английски)"));
-			searchBox.setResponder(s -> {
-				searchText = s;
-				page = 0;
+			searchBox.setHint(Component.literal("Поиск предмета"));
+			searchBox.setResponder(str -> {
+				searchText = str;
 				refilter();
 			});
 			this.addRenderableWidget(searchBox);
@@ -141,38 +196,82 @@ public class UpgraderScreen extends Screen {
 
 	private void buildButtons() {
 		buttons.clear();
-		int cx = px + W / 2;
 
 		if (searchMode) {
-			buttons.add(new Btn(px + 16, py + 236, 60, 18, "< Назад", () -> true, () -> {
+			int hh = holeH();
+			buttons.add(new Btn(W - 10 - 16, 21, 14, hh + 2, "x", false, C_TEXT, () -> true, () -> {
+				if (searchBox != null) {
+					searchBox.setValue("");
+				}
+			}));
+			// стрелки полосы прокрутки
+			buttons.add(new Btn(SB_X, GRID_Y, SB_W, 10, "^", false, C_TEXT, () -> scrollRow > 0, () -> scrollRow--));
+			buttons.add(new Btn(SB_X, GRID_Y + ROWS * 18 - 10, SB_W, 10, "v", false, C_TEXT,
+					() -> scrollRow < maxScroll(), () -> scrollRow++));
+			// низ: назад и страницы
+			int by = GRID_Y + ROWS * 18 + 6;
+			buttons.add(new Btn(10, by, 54, 14, "< Назад", false, C_TEXT, () -> true, () -> {
 				searchMode = false;
 				this.rebuildWidgets();
 			}));
-			buttons.add(new Btn(cx - 50, py + 236, 24, 18, "<", () -> page > 0, () -> page--));
-			buttons.add(new Btn(cx + 26, py + 236, 24, 18, ">", () -> page < pageCount() - 1, () -> page++));
+			buttons.add(new Btn(CX - 40, by, 16, 14, "<", false, C_TEXT, () -> scrollRow > 0,
+					() -> scrollRow = Math.max(0, scrollRow - ROWS)));
+			buttons.add(new Btn(CX + 24, by, 16, 14, ">", false, C_TEXT, () -> scrollRow < maxScroll(),
+					() -> scrollRow = Math.min(maxScroll(), scrollRow + ROWS)));
 			return;
 		}
 
-		// левый блок: счётчик ставки
-		int lx = px + 16;
-		buttons.add(new Btn(lx, py + 100, 18, 14, "-", () -> !busy() && srcItem != null,
+		// счётчики под слотами
+		int by = F_Y + 60;
+		int lx = LF_X + 4;
+		buttons.add(new Btn(lx, by, 14, 12, "-", false, C_TEXT, () -> !busy() && srcItem != null,
 				() -> srcCount = Math.max(1, srcCount - 1)));
-		buttons.add(new Btn(lx + 20, py + 100, 18, 14, "+", () -> !busy() && srcItem != null,
+		buttons.add(new Btn(lx + 16, by, 14, 12, "+", false, C_TEXT, () -> !busy() && srcItem != null,
 				() -> srcCount = Math.min(srcMax(), srcCount + 1)));
-		buttons.add(new Btn(lx + 40, py + 100, 24, 14, "Все", () -> !busy() && srcItem != null,
+		buttons.add(new Btn(lx + 32, by, 26, 12, "Все", false, C_TEXT, () -> !busy() && srcItem != null,
 				() -> srcCount = srcMax()));
 
-		// правый блок: счётчик желаемого
-		int rx = px + W - 16 - 64;
-		buttons.add(new Btn(rx, py + 100, 18, 14, "-", () -> !busy() && target != null,
+		int rx = RF_X + 4;
+		buttons.add(new Btn(rx, by, 14, 12, "-", false, C_TEXT, () -> !busy() && target != null,
 				() -> tgtCount = Math.max(1, tgtCount - 1)));
-		buttons.add(new Btn(rx + 20, py + 100, 18, 14, "+", () -> !busy() && target != null,
+		buttons.add(new Btn(rx + 16, by, 14, 12, "+", false, C_TEXT, () -> !busy() && target != null,
 				() -> tgtCount = Math.min(tgtMax(), tgtCount + 1)));
-		buttons.add(new Btn(rx + 40, py + 100, 24, 14, "Макс", () -> !busy() && target != null,
+		buttons.add(new Btn(rx + 32, by, 26, 12, "Макс", false, C_TEXT, () -> !busy() && target != null,
 				() -> tgtCount = tgtMax()));
 
-		// главная кнопка
-		buttons.add(new Btn(cx - 60, py + 146, 120, 22, "УЛУЧШИТЬ", this::canUpgrade, this::startUpgrade));
+		// главная кнопка и быстрые кнопки
+		int y = 108;
+		buttons.add(new Btn(10, y, 100, 16, "УЛУЧШИТЬ", true, 0xFFF3F7DA, this::canUpgrade, this::startUpgrade));
+		int x0 = 114;
+		String[] mult = { "x2", "x4", "x8" };
+		int[] mv = { 2, 4, 8 };
+		for (int i = 0; i < 3; i++) {
+			final int n = mv[i];
+			buttons.add(new Btn(x0 + i * 21, y, 19, 16, mult[i], false, C_TEXT, () -> !busy() && target != null,
+					() -> tgtCount = Math.min(tgtMax(), n)));
+		}
+		String[] pl = { "30%", "50%", "70%" };
+		int[] pv = { 30, 50, 70 };
+		int[] pc = { 0xFFFF6A4D, 0xFFE8E8E8, 0xFF6BE06B };
+		for (int i = 0; i < 3; i++) {
+			final int p = pv[i];
+			buttons.add(new Btn(x0 + (3 + i) * 21, y, 19, 16, pl[i], false, pc[i],
+					() -> !busy() && srcItem != null && target != null, () -> setChanceTarget(p / 100.0)));
+		}
+	}
+
+	/** Подбирает количество ставки так, чтобы шанс был около p (если хватает предметов). */
+	private void setChanceTarget(double p) {
+		ItemStack st = stackAt(srcSlot);
+		if (st.isEmpty() || target == null) {
+			return;
+		}
+		double unit = ValueTable.valueOf(st);
+		if (unit <= 0) {
+			return;
+		}
+		double need = p * getValue() / (UpgradeMath.HOUSE_FACTOR * unit);
+		srcCount = Math.max(1, Math.min(srcMax(), (int) Math.ceil(need)));
 	}
 
 	// =====================================================================
@@ -220,6 +319,33 @@ public class UpgraderScreen extends Screen {
 
 	private boolean canUpgrade() {
 		return !busy() && srcItem != null && target != null && srcItem != target && srcSlot >= 0;
+	}
+
+	private void selectSource(int slot) {
+		ItemStack st = stackAt(slot);
+		if (!ValueTable.isAllowedSource(st)) {
+			return;
+		}
+		srcSlot = slot;
+		srcItem = st.getItem();
+		srcCount = st.getCount();
+		phase = PH_IDLE;
+	}
+
+	private void clearSource() {
+		srcSlot = -1;
+		srcItem = null;
+		srcCount = 1;
+		phase = PH_IDLE;
+	}
+
+	private void selectTarget(Item item) {
+		if (item == null || !ValueTable.isAllowedTarget(item)) {
+			return;
+		}
+		target = item;
+		tgtCount = 1;
+		phase = PH_IDLE;
 	}
 
 	private void startUpgrade() {
@@ -281,13 +407,15 @@ public class UpgraderScreen extends Screen {
 		if (inv == null) {
 			return;
 		}
-		ItemStack s = inv.getItem(srcSlot);
-		if (s.isEmpty() || s.getItem() != srcItem) {
-			srcSlot = -1;
-			srcItem = null;
-			srcCount = 1;
+		ItemStack st = inv.getItem(srcSlot);
+		if (st.isEmpty() || st.getItem() != srcItem) {
+			if (phase != PH_DONE) {
+				srcSlot = -1;
+				srcItem = null;
+				srcCount = 1;
+			}
 		} else {
-			srcCount = Math.max(1, Math.min(srcCount, s.getCount()));
+			srcCount = Math.max(1, Math.min(srcCount, st.getCount()));
 		}
 	}
 
@@ -299,11 +427,15 @@ public class UpgraderScreen extends Screen {
 				filtered.add(e);
 			}
 		}
-		page = 0;
+		scrollRow = 0;
 	}
 
-	private int pageCount() {
-		return Math.max(1, (filtered.size() + PAGE - 1) / PAGE);
+	private int totalRows() {
+		return (filtered.size() + COLS - 1) / COLS;
+	}
+
+	private int maxScroll() {
+		return Math.max(0, totalRows() - ROWS);
 	}
 
 	private static List<Entry> buildEntries() {
@@ -322,6 +454,44 @@ public class UpgraderScreen extends Screen {
 	}
 
 	// =====================================================================
+	// Координаты
+	// =====================================================================
+
+	private double lx(double screenX) {
+		return (screenX - ox) / s;
+	}
+
+	private double ly(double screenY) {
+		return (screenY - oy) / s;
+	}
+
+	private static boolean inRect(double x, double y, int rx, int ry, int rw, int rh) {
+		return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
+	}
+
+	private boolean overLeftSlot(double x, double y) {
+		return inRect(x, y, LF_X, F_Y, F_W, F_H - 16);
+	}
+
+	private boolean overRightSlot(double x, double y) {
+		return inRect(x, y, RF_X, F_Y, F_W, F_H - 16);
+	}
+
+	/** Номер слота инвентаря под точкой (локальные координаты) или -1. */
+	private int invSlotAt(double x, double y) {
+		for (int r = 0; r < 4; r++) {
+			for (int c = 0; c < 9; c++) {
+				int sx = INV_X + c * 18;
+				int sy = INV_Y + r * 18 + (r == 3 ? 4 : 0);
+				if (inRect(x, y, sx, sy, 18, 18)) {
+					return r < 3 ? 9 + r * 9 + c : c;
+				}
+			}
+		}
+		return -1;
+	}
+
+	// =====================================================================
 	// Отрисовка
 	// =====================================================================
 
@@ -329,200 +499,307 @@ public class UpgraderScreen extends Screen {
 	public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partialTick) {
 		validateSelection();
 
-		// фон экрана + строка поиска (если есть)
+		// фон экрана и строка поиска (вне масштаба)
 		super.extractRenderState(g, mouseX, mouseY, partialTick);
 
-		// панель; в режиме поиска вырезаем дырку под строку ввода
-		if (searchMode) {
-			panelWithHole(g, px + 16, py + 24, W - 32, 18);
-		} else {
-			box(g, px, py, W, H, C_BG, C_BORDER);
-		}
+		var pose = g.pose();
+		pose.pushMatrix();
+		pose.translate((float) ox, (float) oy);
+		pose.scale((float) s, (float) s);
 
-		centered(g, searchMode ? "ВЫБОР ПРЕДМЕТА" : "АПГРЕЙДЕР", px + W / 2, py + 8, C_TEXT);
+		int mx = (int) Math.floor(lx(mouseX));
+		int my = (int) Math.floor(ly(mouseY));
 
-		String hover = null;
 		if (searchMode) {
-			hover = drawSearch(g, mouseX, mouseY);
+			panelWithHole(g, 32, 22, W - 10 - 18 - 32, holeH());
+			drawSearchBar(g);
 		} else {
-			hover = drawMain(g, mouseX, mouseY);
+			g.fill(0, 0, W, H, C_EDGE);
+			g.fill(1, 1, W - 1, H - 1, C_BG);
 		}
+		drawCorners(g);
+
+		centered(g, searchMode ? "ПОИСК ПРЕДМЕТОВ" : "ITEM UPGRADER", CX, 8, C_TEXT);
+
+		String hover = searchMode ? drawSearch(g, mx, my) : drawMain(g, mx, my);
 
 		for (Btn b : buttons) {
 			boolean en = b.enabled.getAsBoolean();
-			boolean hov = en && b.contains(mouseX, mouseY);
-			int bg = !en ? C_BTN_OFF : (hov ? C_BTN_HOVER : C_BTN);
-			box(g, b.x, b.y, b.w, b.h, bg, en ? C_BORDER : C_SLOT_BORDER);
-			boolean big = b.h >= 20;
-			int col = en ? (big ? C_GREEN : C_TEXT) : 0xFF55655E;
-			centered(g, b.label, b.x + b.w / 2, b.y + (b.h - 8) / 2, col);
+			boolean hov = en && b.contains(mx, my);
+			int bg;
+			int edge;
+			int txt;
+			if (b.primary) {
+				bg = !en ? C_PRI_OFF : (hov ? C_PRI_HOV : C_PRI);
+				edge = en ? C_PRI_EDGE : 0xFF2A2F10;
+				txt = en ? b.textColor : 0xFF7C8450;
+			} else {
+				bg = !en ? C_BTN : (hov ? C_BTN_HOV : C_BTN);
+				edge = C_BTN_EDGE;
+				txt = en ? b.textColor : C_BTN_OFF_TXT;
+			}
+			g.fill(b.x, b.y, b.x + b.w, b.y + b.h, edge);
+			g.fill(b.x + 1, b.y + 1, b.x + b.w - 1, b.y + b.h - 1, bg);
+			centered(g, b.label, b.x + b.w / 2, b.y + (b.h - 8) / 2, txt);
 		}
 
-		if (hover != null) {
-			centered(g, hover, px + W / 2, py + H - 16, C_TEXT);
+		if (searchMode) {
+			if (hover != null) {
+				centered(g, hover, CX, GRID_Y + ROWS * 18 + 26, C_TEXT);
+			}
+			centered(g, ((scrollRow / ROWS) + 1) + " / " + Math.max(1, (totalRows() + ROWS - 1) / ROWS),
+					CX, GRID_Y + ROWS * 18 + 9, C_DIM);
 		}
+
+		// перетаскиваемый предмет рисуем поверх всего
+		if (dragSlot >= 0) {
+			ItemStack st = stackAt(dragSlot);
+			if (!st.isEmpty()) {
+				g.item(st, mx - 8, my - 8);
+			}
+		}
+
+		pose.popMatrix();
 	}
 
-	private String drawMain(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+	private void drawCorners(GuiGraphicsExtractor g) {
+		int in = 3;
+		int len = 9;
+		// левый верх
+		g.fill(in, in, in + len, in + 1, C_CORNER);
+		g.fill(in, in, in + 1, in + len, C_CORNER);
+		// правый верх
+		g.fill(W - in - len, in, W - in, in + 1, C_CORNER);
+		g.fill(W - in - 1, in, W - in, in + len, C_CORNER);
+		// левый низ
+		g.fill(in, H - in - 1, in + len, H - in, C_CORNER);
+		g.fill(in, H - in - len, in + 1, H - in, C_CORNER);
+		// правый низ
+		g.fill(W - in - len, H - in - 1, W - in, H - in, C_CORNER);
+		g.fill(W - in - 1, H - in - len, W - in, H - in, C_CORNER);
+	}
+
+	private void drawFrame(GuiGraphicsExtractor g, int fx, int fy) {
+		g.fill(fx, fy, fx + F_W, fy + F_H, C_FRAME_EDGE);
+		g.fill(fx + 1, fy + 1, fx + F_W - 1, fy + F_H - 1, C_FRAME_BG);
+		// декоративные ромбики по углам
+		g.fill(fx + 3, fy + 3, fx + 5, fy + 5, C_ORN);
+		g.fill(fx + F_W - 5, fy + 3, fx + F_W - 3, fy + 5, C_ORN);
+		g.fill(fx + 3, fy + F_H - 5, fx + 5, fy + F_H - 3, C_ORN);
+		g.fill(fx + F_W - 5, fy + F_H - 5, fx + F_W - 3, fy + F_H - 3, C_ORN);
+	}
+
+	private void drawItemBox(GuiGraphicsExtractor g, int bx, int by, int edge) {
+		g.fill(bx, by, bx + BOX, by + BOX, edge);
+		g.fill(bx + 1, by + 1, bx + BOX - 1, by + BOX - 1, 0xFF0A100E);
+	}
+
+	private String drawMain(GuiGraphicsExtractor g, int mx, int my) {
 		String hover = null;
-		int cx = px + W / 2;
-		int cy = py + 66;
 
-		// подписи
-		centered(g, "Ваш предмет", px + 48, py + 22, C_DIM);
-		centered(g, "Желаемый предмет", px + W - 48, py + 22, C_DIM);
-
-		// слот "Ваш предмет"
-		int sx = px + 24;
-		int sy = py + 34;
-		slotBox(g, sx, sy, 48, 48, mouseX, mouseY, false);
+		// ----- левая рамка -----
+		drawFrame(g, LF_X, F_Y);
+		int lbx = LF_X + (F_W - BOX) / 2;
+		boolean dropHover = dragSlot >= 0 && overLeftSlot(mx, my);
+		drawItemBox(g, lbx, F_Y + 7, dropHover ? C_SELECT : C_BOX_EDGE);
 		if (srcItem != null) {
 			ItemStack shown = busy() || phase == PH_DONE ? srcSnapshot : stackAt(srcSlot);
 			if (!shown.isEmpty()) {
-				g.item(shown, sx + 16, sy + 16);
+				g.item(shown, lbx + 4, F_Y + 11);
 			}
+			centered(g, "Цена: " + fmt(giveValue()), LF_X + F_W / 2, F_Y + 36, C_TEXT);
+			centered(g, "x" + srcCount, LF_X + F_W / 2, F_Y + 47, C_DIM);
+		} else {
+			centered(g, "+", LF_X + F_W / 2, F_Y + 15, C_DIM);
+			centered(g, "перетащи", LF_X + F_W / 2, F_Y + 36, C_DIM);
+			centered(g, "сюда", LF_X + F_W / 2, F_Y + 47, C_DIM);
 		}
-		centered(g, srcItem == null ? "выбери внизу" : "x" + srcCount, px + 48, py + 86, C_TEXT);
 
-		// слот "Желаемый предмет"
-		int tx = px + W - 24 - 48;
-		slotBox(g, tx, sy, 48, 48, mouseX, mouseY, true);
+		// ----- правая рамка -----
+		drawFrame(g, RF_X, F_Y);
+		int rbx = RF_X + (F_W - BOX) / 2;
+		boolean rHover = !busy() && overRightSlot(mx, my);
+		drawItemBox(g, rbx, F_Y + 7, (rHover || (dragSlot >= 0 && overRightSlot(mx, my))) ? C_SELECT : C_BOX_EDGE);
 		if (target != null) {
-			g.item(new ItemStack(target), tx + 16, sy + 16);
+			g.item(new ItemStack(target), rbx + 4, F_Y + 11);
+			centered(g, "Цена: " + fmt(getValue()), RF_X + F_W / 2, F_Y + 36, C_TEXT);
+			centered(g, "x" + tgtCount, RF_X + F_W / 2, F_Y + 47, C_DIM);
 		} else {
-			centered(g, "+", tx + 24, sy + 20, C_GREEN);
+			centered(g, "+", RF_X + F_W / 2, F_Y + 15, C_GREEN);
+			centered(g, "выбрать", RF_X + F_W / 2, F_Y + 36, C_DIM);
+			centered(g, "предмет", RF_X + F_W / 2, F_Y + 47, C_DIM);
 		}
-		centered(g, target == null ? "выбрать" : "x" + tgtCount, px + W - 48, py + 86, C_TEXT);
 
-		// кольцо шанса
-		double chance = busy() || phase == PH_DONE ? lockedChance : currentChance();
+		// ----- кольцо шанса -----
 		boolean ready = srcItem != null && target != null;
-		drawRing(g, cx, cy, ready ? chance : 0.0, pointerAngle(), phase != PH_IDLE);
-		String pct = ready ? String.format(Locale.ROOT, "%.1f%%", chance * 100.0) : "--";
-		centered(g, pct, cx, cy - 8, ready ? C_GREEN : C_DIM);
-		centered(g, "шанс", cx, cy + 3, C_DIM);
+		double chance = busy() || phase == PH_DONE ? lockedChance : currentChance();
+		drawRing(g, ready ? chance : 0.0, pointerAngle(), phase != PH_IDLE);
+		String pct = ready ? String.format(Locale.ROOT, "%.2f%%", chance * 100.0) : "--";
+		centered(g, pct, CX, CY - 8, ready ? C_GREEN : C_DIM);
+		centered(g, "шанс", CX, CY + 3, C_DIM);
 
-		// ценность
-		if (srcItem != null && target != null) {
-			centered(g, "Ценность: " + fmt(giveValue()) + "  ->  " + fmt(getValue()), cx, py + 124, C_TEXT);
-		} else {
-			centered(g, "Выбери свой предмет внизу и желаемый справа", cx, py + 124, C_DIM);
-		}
-
-		// результат
-		if (phase == PH_DONE) {
-			centered(g, lastSuccess ? "ПОБЕДА! Предмет у тебя в инвентаре" : "Не повезло... попробуй ещё",
-					cx, py + 174, lastSuccess ? C_GREEN : C_LOSE);
-		} else if (busy()) {
-			centered(g, "Крутим...", cx, py + 174, C_DIM);
-		}
-
-		// инвентарь
-		centered(g, "Твой инвентарь", cx, py + 188, C_DIM);
+		// ----- инвентарь -----
+		g.text(this.font, "Инвентарь", INV_X, INV_Y - 11, C_DIM, false);
 		Inventory inv = inventory();
-		int gx = invX();
-		int gy = py + 200;
 		for (int r = 0; r < 4; r++) {
 			for (int c = 0; c < 9; c++) {
 				int slot = r < 3 ? 9 + r * 9 + c : c;
-				int x = gx + c * 18;
-				int y = gy + r * 18 + (r == 3 ? 4 : 0);
+				int x = INV_X + c * 18;
+				int y = INV_Y + r * 18 + (r == 3 ? 4 : 0);
 				boolean sel = slot == srcSlot;
-				g.fill(x, y, x + 18, y + 18, sel ? C_GREEN : C_SLOT_BORDER);
+				g.fill(x, y, x + 18, y + 18, sel ? C_SELECT : C_SLOT_EDGE);
 				g.fill(x + 1, y + 1, x + 17, y + 17, C_SLOT);
 				ItemStack st = inv == null ? ItemStack.EMPTY : inv.getItem(slot);
-				if (!st.isEmpty()) {
+				if (!st.isEmpty() && slot != dragSlot) {
 					g.item(st, x + 1, y + 1);
 					g.itemDecorations(this.font, st, x + 1, y + 1);
 				}
-				if (mouseX >= x && mouseX < x + 18 && mouseY >= y && mouseY < y + 18) {
+				if (inRect(mx, my, x, y, 18, 18)) {
 					g.fill(x + 1, y + 1, x + 17, y + 17, C_HOVER);
-					if (!st.isEmpty()) {
-						hover = st.getHoverName().getString() + "  (ценность " + fmt(ValueTable.valueOf(st)) + ")";
+					if (!st.isEmpty() && dragSlot < 0) {
+						hover = st.getHoverName().getString() + "  (цена " + fmt(ValueTable.valueOf(st)) + ")";
 					}
 				}
 			}
 		}
-		return hover;
+
+		// ----- строка статуса -----
+		if (hover != null) {
+			centered(g, hover, CX, 97, C_TEXT);
+		} else if (phase == PH_DONE) {
+			centered(g, lastSuccess ? "ПОБЕДА!" : "Не повезло...", CX, 97, lastSuccess ? C_GREEN : C_LOSE);
+		} else if (busy()) {
+			centered(g, "Крутим...", CX, 97, C_DIM);
+		} else if (!ready) {
+			centered(g, "Перетащи предмет в левый слот", CX, 97, C_DIM);
+		}
+		return null;
 	}
 
-	private String drawSearch(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+	private void drawSearchBar(GuiGraphicsExtractor g) {
+		int hh = holeH();
+		int top = 19;
+		int bottom = 19 + hh + 6;
+		// рамка и фон вокруг выреза
+		g.fill(10, top, W - 10, top + 1, C_FRAME_EDGE);
+		g.fill(10, bottom - 1, W - 10, bottom, C_FRAME_EDGE);
+		g.fill(10, top, 11, bottom, C_FRAME_EDGE);
+		g.fill(W - 11, top, W - 10, bottom, C_FRAME_EDGE);
+		g.fill(11, top + 1, 32, bottom - 1, C_FRAME_BG);
+		g.fill(W - 28, top + 1, W - 11, bottom - 1, C_FRAME_BG);
+		g.fill(32, top + 1, W - 28, 22, C_FRAME_BG);
+		g.fill(32, 22 + hh, W - 28, bottom - 1, C_FRAME_BG);
+
+		// лупа
+		int cx = 21;
+		int cy = 22 + hh / 2;
+		for (int a = 0; a < 360; a += 30) {
+			int x = cx + (int) Math.round(3.5 * Math.cos(Math.toRadians(a)));
+			int y = cy - 1 + (int) Math.round(3.5 * Math.sin(Math.toRadians(a)));
+			g.fill(x, y, x + 1, y + 1, 0xFFB9C9C1);
+		}
+		g.fill(cx + 3, cy + 2, cx + 5, cy + 4, 0xFFB9C9C1);
+		g.fill(cx + 5, cy + 4, cx + 7, cy + 6, 0xFFB9C9C1);
+	}
+
+	private String drawSearch(GuiGraphicsExtractor g, int mx, int my) {
 		String hover = null;
-		int gx = gridX();
-		int gy = py + 48;
-		int start = page * PAGE;
-		for (int i = 0; i < PAGE; i++) {
+		int startIdx = scrollRow * COLS;
+		for (int i = 0; i < ROWS * COLS; i++) {
 			int col = i % COLS;
 			int row = i / COLS;
-			int x = gx + col * 20;
-			int y = gy + row * 20;
-			g.fill(x, y, x + 20, y + 20, C_SLOT_BORDER);
-			g.fill(x + 1, y + 1, x + 19, y + 19, C_SLOT);
-			int idx = start + i;
-			if (idx < filtered.size()) {
-				Entry e = filtered.get(idx);
-				g.item(e.stack, x + 2, y + 2);
-				if (mouseX >= x && mouseX < x + 20 && mouseY >= y && mouseY < y + 20) {
-					g.fill(x + 1, y + 1, x + 19, y + 19, C_HOVER);
-					hover = e.name + "  (ценность " + fmt(ValueTable.valueOf(e.item)) + ")";
+			int x = GRID_X + col * 18;
+			int y = GRID_Y + row * 18;
+			int idx = startIdx + i;
+			Entry e = idx < filtered.size() ? filtered.get(idx) : null;
+			boolean isTarget = e != null && e.item == target;
+			g.fill(x, y, x + 18, y + 18, isTarget ? C_SELECT : C_SLOT_EDGE);
+			g.fill(x + 1, y + 1, x + 17, y + 17, C_SLOT);
+			if (e != null) {
+				g.item(e.stack, x + 1, y + 1);
+				if (inRect(mx, my, x, y, 18, 18)) {
+					g.fill(x + 1, y + 1, x + 17, y + 17, C_HOVER);
+					hover = e.name + "  (цена " + fmt(ValueTable.valueOf(e.item)) + ")";
 				}
 			}
 		}
-		centered(g, "стр. " + (page + 1) + " / " + pageCount() + "   найдено: " + filtered.size(),
-				px + W / 2, py + 214, C_DIM);
+
+		// полоса прокрутки
+		int trackY = GRID_Y + 11;
+		int trackH = ROWS * 18 - 22;
+		g.fill(SB_X, trackY, SB_X + SB_W, trackY + trackH, C_SLOT_EDGE);
+		g.fill(SB_X + 1, trackY, SB_X + SB_W - 1, trackY + trackH, C_TRACK);
+		int total = Math.max(1, totalRows());
+		int thumbH = Math.max(10, trackH * Math.min(ROWS, total) / total);
+		int free = trackH - thumbH;
+		int thumbY = trackY + (maxScroll() == 0 ? 0 : free * scrollRow / maxScroll());
+		g.fill(SB_X + 1, thumbY, SB_X + SB_W - 1, thumbY + thumbH, 0xFF33453F);
 		return hover;
 	}
 
-	/** Кольцо шанса: зелёная дуга = шанс выигрыша, белая точка = указатель. */
-	private void drawRing(GuiGraphicsExtractor g, int cx, int cy, double chance, double pointerDeg, boolean showPointer) {
-		for (double a = 0; a < 360.0; a += 1.5) {
+	/** Кольцо шанса: дуга от зелёно-жёлтого к зелёному, треугольник-маркер сверху, белая точка — указатель. */
+	private void drawRing(GuiGraphicsExtractor g, double chance, double pointerDeg, boolean showPointer) {
+		// тёмный диск
+		for (int dy = -28; dy <= 28; dy++) {
+			int half = (int) Math.round(Math.sqrt(28.0 * 28.0 - dy * dy));
+			g.fill(CX - half, CY + dy, CX + half, CY + dy + 1, C_DISC);
+		}
+		// дорожка и дуга
+		for (double a = 0; a < 360.0; a += 2.0) {
 			double rad = Math.toRadians(a);
-			double s = Math.sin(rad);
-			double c = Math.cos(rad);
-			int col = (a / 360.0 < chance) ? C_GREEN : C_RING_OFF;
-			for (int r = 34; r <= 42; r += 2) {
-				int x = (int) Math.round(cx + r * s);
-				int y = (int) Math.round(cy - r * c);
+			double sn = Math.sin(rad);
+			double cs = Math.cos(rad);
+			double frac = a / 360.0;
+			int col = frac < chance ? lerp(C_ARC_A, C_ARC_B, chance <= 0 ? 0 : frac / chance) : C_TRACK;
+			for (int r = 29; r <= 35; r += 2) {
+				int x = (int) Math.round(CX + r * sn);
+				int y = (int) Math.round(CY - r * cs);
 				g.fill(x - 1, y - 1, x + 2, y + 2, col);
 			}
 		}
+		// маркер сверху
+		g.fill(CX - 3, 16, CX + 4, 17, C_CORNER);
+		g.fill(CX - 2, 17, CX + 3, 18, C_CORNER);
+		g.fill(CX - 1, 18, CX + 2, 19, C_CORNER);
+		g.fill(CX, 19, CX + 1, 20, C_CORNER);
+		// указатель при вращении
 		if (showPointer) {
+			// стрелка-указатель: остриём к центру, крутится по внешнему краю кольца
 			double rad = Math.toRadians(pointerDeg);
-			for (int r = 44; r <= 52; r += 2) {
-				int x = (int) Math.round(cx + r * Math.sin(rad));
-				int y = (int) Math.round(cy - r * Math.cos(rad));
-				g.fill(x - 2, y - 2, x + 3, y + 3, 0xFFFFFFFF);
+			double dx = Math.sin(rad);
+			double dy = -Math.cos(rad);
+			for (int r = 37; r <= 45; r++) {
+				double half = (r - 37) * 0.55;
+				for (double w = -half; w <= half; w += 1.0) {
+					int x = (int) Math.round(CX + r * dx - w * dy);
+					int y = (int) Math.round(CY + r * dy + w * dx);
+					g.fill(x, y, x + 1, y + 1, 0xFFFFFFFF);
+				}
 			}
 		}
 	}
 
-	private void slotBox(GuiGraphicsExtractor g, int x, int y, int w, int h, int mx, int my, boolean clickable) {
-		g.fill(x, y, x + w, y + h, C_BORDER);
-		g.fill(x + 1, y + 1, x + w - 1, y + h - 1, C_SLOT);
-		if (clickable && !busy() && mx >= x && mx < x + w && my >= y && my < y + h) {
-			g.fill(x + 1, y + 1, x + w - 1, y + h - 1, C_HOVER);
-		}
+	private static int lerp(int a, int b, double t) {
+		t = Math.max(0, Math.min(1, t));
+		int ar = (a >> 16) & 0xFF, ag = (a >> 8) & 0xFF, ab = a & 0xFF;
+		int br = (b >> 16) & 0xFF, bg = (b >> 8) & 0xFF, bb = b & 0xFF;
+		int r = (int) Math.round(ar + (br - ar) * t);
+		int gg = (int) Math.round(ag + (bg - ag) * t);
+		int bl = (int) Math.round(ab + (bb - ab) * t);
+		return 0xFF000000 | (r << 16) | (gg << 8) | bl;
 	}
 
-	private void box(GuiGraphicsExtractor g, int x, int y, int w, int h, int fill, int border) {
-		g.fill(x, y, x + w, y + h, border);
-		g.fill(x + 1, y + 1, x + w - 1, y + h - 1, fill);
-	}
-
+	/** Панель с прямоугольным вырезом под строку поиска (виджет рисуется под панелью). */
 	private void panelWithHole(GuiGraphicsExtractor g, int hx, int hy, int hw, int hh) {
-		g.fill(px, py, px + W, hy, C_BG);
-		g.fill(px, hy + hh, px + W, py + H, C_BG);
-		g.fill(px, hy, hx, hy + hh, C_BG);
-		g.fill(hx + hw, hy, px + W, hy + hh, C_BG);
-		// рамка панели
-		g.fill(px, py, px + W, py + 1, C_BORDER);
-		g.fill(px, py + H - 1, px + W, py + H, C_BORDER);
-		g.fill(px, py, px + 1, py + H, C_BORDER);
-		g.fill(px + W - 1, py, px + W, py + H, C_BORDER);
+		g.fill(0, 0, W, H, C_EDGE);
+		g.fill(1, 1, W - 1, hy, C_BG);
+		g.fill(1, hy + hh, W - 1, H - 1, C_BG);
+		g.fill(1, hy, hx, hy + hh, C_BG);
+		g.fill(hx + hw, hy, W - 1, hy + hh, C_BG);
 	}
 
-	private void centered(GuiGraphicsExtractor g, String s, int cx, int y, int color) {
-		g.text(this.font, s, cx - this.font.width(s) / 2, y, color, false);
+	private void centered(GuiGraphicsExtractor g, String str, int cx, int y, int color) {
+		g.text(this.font, str, cx - this.font.width(str) / 2, y, color, false);
 	}
 
 	private static String fmt(double v) {
@@ -537,28 +814,32 @@ public class UpgraderScreen extends Screen {
 		return inv == null || slot < 0 ? ItemStack.EMPTY : inv.getItem(slot);
 	}
 
-	private int invX() {
-		return px + (W - 9 * 18) / 2;
-	}
-
-	private int gridX() {
-		return px + (W - COLS * 20) / 2;
-	}
-
 	// =====================================================================
 	// Мышь
 	// =====================================================================
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		// ПКМ: из поиска — назад, из главного окна — закрыть
+		if (event.button() == 1) {
+			if (searchMode) {
+				searchMode = false;
+				this.rebuildWidgets();
+			} else {
+				this.onClose();
+			}
+			return true;
+		}
+
+		// строка поиска (координаты экрана, без пересчёта)
 		if (super.mouseClicked(event, doubleClick)) {
 			return true;
 		}
 		if (event.button() != 0) {
 			return false;
 		}
-		double mx = event.x();
-		double my = event.y();
+		double mx = lx(event.x());
+		double my = ly(event.y());
 
 		for (Btn b : buttons) {
 			if (b.contains(mx, my)) {
@@ -573,53 +854,75 @@ public class UpgraderScreen extends Screen {
 		}
 
 		if (searchMode) {
-			int gx = gridX();
-			int gy = py + 48;
-			if (mx >= gx && mx < gx + COLS * 20 && my >= gy && my < gy + ROWS * 20) {
-				int col = (int) ((mx - gx) / 20);
-				int row = (int) ((my - gy) / 20);
-				int idx = page * PAGE + row * COLS + col;
+			if (inRect(mx, my, GRID_X, GRID_Y, COLS * 18, ROWS * 18)) {
+				int col = (int) ((mx - GRID_X) / 18);
+				int row = (int) ((my - GRID_Y) / 18);
+				int idx = (scrollRow + row) * COLS + col;
 				if (idx < filtered.size()) {
-					target = filtered.get(idx).item();
-					tgtCount = 1;
-					phase = PH_IDLE;
+					selectTarget(filtered.get(idx).item());
 					searchMode = false;
 					this.rebuildWidgets();
 				}
+			} else if (inRect(mx, my, SB_X, GRID_Y + 10, SB_W, ROWS * 18 - 20)) {
+				// клик по дорожке прокрутки
+				double f = (my - (GRID_Y + 10)) / (ROWS * 18 - 20);
+				scrollRow = (int) Math.round(f * maxScroll());
 			}
 			return true;
 		}
 
-		// клик по слоту "Желаемый предмет"
-		int tx = px + W - 24 - 48;
-		int ty = py + 34;
-		if (mx >= tx && mx < tx + 48 && my >= ty && my < ty + 48) {
+		// правый слот: открыть поиск
+		if (overRightSlot(mx, my)) {
 			searchMode = true;
 			this.rebuildWidgets();
 			return true;
 		}
 
-		// клик по инвентарю
-		int gx = invX();
-		int gy = py + 200;
-		for (int r = 0; r < 4; r++) {
-			for (int c = 0; c < 9; c++) {
-				int x = gx + c * 18;
-				int y = gy + r * 18 + (r == 3 ? 4 : 0);
-				if (mx >= x && mx < x + 18 && my >= y && my < y + 18) {
-					int slot = r < 3 ? 9 + r * 9 + c : c;
-					ItemStack st = stackAt(slot);
-					if (ValueTable.isAllowedSource(st)) {
-						srcSlot = slot;
-						srcItem = st.getItem();
-						srcCount = st.getCount();
-						phase = PH_IDLE;
-					}
-					return true;
-				}
+		// левый слот: клик очищает выбор
+		if (overLeftSlot(mx, my)) {
+			if (srcItem != null) {
+				clearSource();
 			}
+			return true;
+		}
+
+		// инвентарь: начинаем перетаскивание (или обычный клик)
+		int slot = invSlotAt(mx, my);
+		if (slot >= 0 && ValueTable.isAllowedSource(stackAt(slot))) {
+			dragSlot = slot;
 		}
 		return true;
+	}
+
+	/** Отпускание кнопки мыши: завершает перетаскивание предмета. */
+	public boolean mouseReleased(MouseButtonEvent event) {
+		if (event.button() == 0 && dragSlot >= 0) {
+			double mx = lx(event.x());
+			double my = ly(event.y());
+			int slot = dragSlot;
+			dragSlot = -1;
+			if (!busy() && !searchMode) {
+				if (overLeftSlot(mx, my) || invSlotAt(mx, my) == slot) {
+					selectSource(slot);
+				} else if (overRightSlot(mx, my)) {
+					ItemStack st = stackAt(slot);
+					if (!st.isEmpty()) {
+						selectTarget(st.getItem());
+					}
+				}
+			}
+			return true;
+		}
+		return false;
+	}
+
+	/** Колесо мыши листает результаты поиска. */
+	public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+		if (searchMode && scrollY != 0) {
+			scrollRow = Math.max(0, Math.min(maxScroll(), scrollRow - (int) Math.signum(scrollY)));
+			return true;
+		}
+		return false;
 	}
 
 	/** Экран не должен ставить игру на паузу — иначе в одиночке сервер не ответит. */
